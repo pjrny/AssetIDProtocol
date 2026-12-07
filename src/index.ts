@@ -44,10 +44,22 @@ async function event(env: Env, assetId: string, eventType: string, payload: unkn
 // ---------- limits & validation ----------
 const D1_BLOB_LIMIT = 1_000_000; // D1 rows max out near 2 MB; keep fallback blobs small.
 const ALLOWED_TYPES: Record<string, (b: Uint8Array) => boolean> = {
+  // Images
   "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
   "image/png": (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
   "image/gif": (b) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46,
   "image/webp": (b) => b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45,
+  // Video: ISO BMFF (mp4/mov) — "ftyp" box at offset 4
+  "video/mp4": (b) => b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70,
+  "video/quicktime": (b) => b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70,
+  // Video: WebM/Matroska — EBML magic
+  "video/webm": (b) => b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3,
+  // Audio: MP3 (ID3 tag or frame sync), WAV (RIFF/WAVE), Ogg
+  "audio/mpeg": (b) => (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0),
+  "audio/wav": (b) => b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45,
+  "audio/ogg": (b) => b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53,
+  // Documents
+  "application/pdf": (b) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46,
 };
 export function maxUpload(env: Env) {
   const configured = Number(env.MAX_UPLOAD_BYTES || 10_000_000);

@@ -23,6 +23,7 @@ async function callRecognizer(env: Env, path: string, fd: FormData) {
 
 export async function extractAndStore(assetId: string, file: File, env: Env) {
   if (!recognizerConfigured(env)) return { visualFeatures: "disabled" };
+  if (!file.type.startsWith("image/")) return { visualFeatures: "skipped-non-image" };
   try {
     const fd = new FormData(); fd.set("file", file);
     const feature = await callRecognizer(env, "/extract", fd);
@@ -55,6 +56,9 @@ export async function visualIdentifyRoute(request: Request, env: Env, u: URL): P
   if (!(file instanceof File)) return json({ error: "file is required" }, 400);
   const bad = await validateImage(file, env);
   if (bad) return json({ error: bad }, 400);
+  if (!file.type.startsWith("image/")) {
+    return json({ error: "visual identification is image-only; for video/audio use /api/identify (sha256 or watermarkId)" }, 400);
+  }
   let result: any;
   try { result = await visualIdentify(file, env); }
   catch (e) { console.error(e); return json({ available: false, error: "recognizer unavailable" }, 502); }
