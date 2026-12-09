@@ -19,6 +19,8 @@ Creator and operator guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
 | GET | `/api/assets/:id` | public projection only (no hash, storage key or watermark ID) |
 | GET | `/api/assets/:id/download` | license-gated; counter increments only after the file is fetched |
 | GET | `/verify/:id` | public passport page |
+| GET | `/lm/:fingerprint` (also `.json`, `/api/lm/:fingerprint`) | Lingua Mortalis key-image lookup; redirects to the passport page |
+| POST | `/internal/lingua-mortalis/register` | private (shared secret, called over a service binding); see [docs/LINGUA_MORTALIS_CONTRACT.md](docs/LINGUA_MORTALIS_CONTRACT.md) |
 | GET | `/api/health` | storage mode and upload limit |
 
 ## Security notes

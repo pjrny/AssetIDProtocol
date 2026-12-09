@@ -16,6 +16,10 @@ export interface Env {
   RECOGNIZER?: Fetcher;
   /** Secret bearer token for /api/admin/* maintenance routes (unset = routes disabled). */
   ADMIN_TOKEN?: string;
+  /** Shared secret for POST /internal/lingua-mortalis/register (unset = route returns 404). */
+  LM_INTERNAL_SECRET?: string;
+  /** Global cap (requests per minute) for the internal Lingua Mortalis route. Default 300. */
+  LM_INTERNAL_PER_MINUTE?: string;
 }
 
 export type NotifyMessage = { creatorId: string; eventType: string; assetId: string; payload: unknown };
@@ -36,7 +40,7 @@ export async function ipHash(request: Request) {
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   return sha256Hex(new TextEncoder().encode(ip).buffer as ArrayBuffer);
 }
-async function event(env: Env, assetId: string, eventType: string, payload: unknown) {
+export async function event(env: Env, assetId: string, eventType: string, payload: unknown) {
   await env.DB.prepare("INSERT INTO events(id,asset_id,event_type,payload_json,created_at) VALUES(?,?,?,?,?)")
     .bind(id("evt"), assetId, eventType, JSON.stringify(payload), now()).run();
 }
@@ -115,7 +119,7 @@ export async function rateLimit(request: Request, env: Env, bucket: string) {
 export const tooMany = () => json({ error: "rate limit exceeded; try again in a minute" }, 429, { "retry-after": "60" });
 
 // ---------- storage ----------
-async function putMaster(env: Env, key: string, bytes: ArrayBuffer, type: string, meta: Record<string, string>) {
+export async function putMaster(env: Env, key: string, bytes: ArrayBuffer, type: string, meta: Record<string, string>) {
   if (env.ASSET_FILES) {
     await env.ASSET_FILES.put(key, bytes, { httpMetadata: { contentType: type }, customMetadata: meta });
   } else {
@@ -138,7 +142,7 @@ export async function getMaster(env: Env, key: string): Promise<{ body: BodyInit
 
 // ---------- handlers ----------
 const PUBLIC_FIELDS = `a.id, a.title, c.display_name AS creator_name, a.mime_type, a.c2pa_status, a.license_code,
-  a.license_url, a.max_downloads, a.download_count, a.expires_at, a.status, a.created_at`;
+  a.license_url, a.max_downloads, a.download_count, a.expires_at, a.status, a.created_at, a.source`;
 
 export async function register(request: Request, env: Env, afterRegister?: (assetId: string, file: File) => Promise<unknown>) {
   if (!(await rateLimit(request, env, "register"))) return tooMany();
@@ -230,7 +234,7 @@ async function identify(request: Request, env: Env) {
 async function publicAsset(env: Env, assetId: string) {
   return env.DB.prepare(`SELECT ${PUBLIC_FIELDS} FROM assets a JOIN creators c ON c.id=a.creator_id WHERE a.id=?`).bind(assetId).first<any>();
 }
-const isExpired = (a: { expires_at?: string | null }) => !!a.expires_at && Date.parse(a.expires_at) <= Date.now();
+export const isExpired = (a: { expires_at?: string | null }) => !!a.expires_at && Date.parse(a.expires_at) <= Date.now();
 
 async function assetInfo(assetId: string, env: Env) {
   const row = await publicAsset(env, assetId);
@@ -265,7 +269,7 @@ async function verificationPage(assetId: string, env: Env) {
   if (!a) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain" } });
   const expired = isExpired(a);
   const safe = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Asset verification</title><style>body{font:16px system-ui;max-width:720px;margin:40px auto;padding:20px;color:#172033}dt{font-weight:700;margin-top:12px}.ok{color:#08783e}.bad{color:#b42318}code{overflow-wrap:anywhere}</style><h1>Digital Asset Passport</h1><p class="${expired ? "bad" : "ok"}"><b>${expired ? "Expired" : "Active"}</b></p><dl><dt>Asset</dt><dd><code>${safe(a.id)}</code></dd><dt>Title</dt><dd>${safe(a.title)}</dd><dt>Creator</dt><dd>${safe(a.creator_name)}</dd><dt>License</dt><dd>${safe(a.license_code)}</dd><dt>C2PA status</dt><dd>${safe(a.c2pa_status)}</dd><dt>Downloads</dt><dd>${safe(a.download_count)} / ${safe(a.max_downloads ?? "unlimited")}</dd><dt>Expires</dt><dd>${safe(a.expires_at ?? "no expiry")}</dd></dl><p><a href="/api/assets/${encodeURIComponent(a.id)}/download">Download licensed copy</a></p></html>`,
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Asset verification</title><style>body{font:16px system-ui;max-width:720px;margin:40px auto;padding:20px;color:#172033}dt{font-weight:700;margin-top:12px}.ok{color:#08783e}.bad{color:#b42318}code{overflow-wrap:anywhere}</style><h1>Digital Asset Passport</h1><p class="${expired ? "bad" : "ok"}"><b>${expired ? "Expired" : "Active"}</b></p><dl><dt>Asset</dt><dd><code>${safe(a.id)}</code></dd><dt>Title</dt><dd>${safe(a.title)}</dd><dt>Creator</dt><dd>${safe(a.creator_name)}</dd><dt>License</dt><dd>${safe(a.license_code)}</dd><dt>C2PA status</dt><dd>${safe(a.c2pa_status)}</dd><dt>Downloads</dt><dd>${safe(a.download_count)} / ${safe(a.max_downloads ?? "unlimited")}</dd><dt>Expires</dt><dd>${safe(a.expires_at ?? "no expiry")}</dd>${a.source && a.source !== "web" ? `<dt>Registered via</dt><dd>${safe(a.source)}</dd>` : ""}</dl>${a.max_downloads === 0 ? "<p>Downloads are disabled for this asset.</p>" : `<p><a href="/api/assets/${encodeURIComponent(a.id)}/download">Download licensed copy</a></p>`}</html>`,
     { headers: { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
 }
 

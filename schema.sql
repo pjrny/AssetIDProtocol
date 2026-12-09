@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS assets (
   license_code TEXT NOT NULL DEFAULT 'ARR', license_url TEXT,
   max_downloads INTEGER, download_count INTEGER NOT NULL DEFAULT 0,
   expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'web', external_ref TEXT, external_meta TEXT,
   FOREIGN KEY(creator_id) REFERENCES creators(id)
 );
 CREATE TABLE IF NOT EXISTS licenses (
@@ -49,3 +50,5 @@ CREATE TABLE IF NOT EXISTS visual_features (
   created_at TEXT NOT NULL,
   FOREIGN KEY(asset_id) REFERENCES assets(id)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_source_ref ON assets(source, external_ref) WHERE external_ref IS NOT NULL;
