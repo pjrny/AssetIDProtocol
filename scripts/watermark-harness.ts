@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { DEFAULT_STRENGTH, embed, extract, psnr, W, H, type Img } from "../src/shared/watermark/codec.ts";
+import { extract, psnr, W, H, type Img } from "../src/shared/watermark/codec.ts";
 import { decodeImage, encodeJpeg, scaleImage, cropPercent } from "../src/shared/image.ts";
 import { encodePng } from "../src/shared/png.ts";
 import { rectifyPoster, warpPerspective } from "../src/shared/watermark/rectify.ts";
@@ -8,13 +8,24 @@ import { renderPoster } from "../workers/pj-profile-asset/src/poster.ts";
 function photoBytes(seed: number): Promise<Uint8Array> {
   const w = 320, h = 400;
   const data = new Uint8Array(w * h * 4);
+  const skin = [
+    [196, 148, 122], [168, 112, 86], [122, 78, 58], [92, 58, 44], [214, 176, 148], [150, 104, 92],
+  ][seed % 6]!;
+  const bg = [
+    [48, 62, 78], [72, 54, 46], [36, 48, 42], [88, 80, 70], [40, 40, 52], [64, 72, 68],
+  ][seed % 6]!;
+  const cx = 140 + (seed * 7) % 40;
+  const cy = 130 + (seed * 11) % 36;
+  const rx = 58 + (seed % 18);
+  const ry = 78 + (seed % 22);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const p = (y * w + x) * 4;
-    const face = Math.exp(-(((x - 160) / 70) ** 2 + ((y - 150) / 90) ** 2));
-    const n = (x * 13 + y * 7 + seed * 11) % 19;
-    data[p] = Math.min(255, 60 + face * 130 + n);
-    data[p + 1] = Math.min(255, 45 + face * 90 + n);
-    data[p + 2] = Math.min(255, 40 + face * 70 + n);
+    const face = Math.exp(-(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2));
+    const hair = y < cy - ry * 0.35 && Math.abs(x - cx) < rx * 1.05 ? 0.55 : 0;
+    const n = (x * (11 + seed % 5) + y * (7 + seed % 3) + seed * 13) % 17;
+    data[p] = Math.min(255, Math.round(bg[0]! * (1 - face) + skin[0]! * face * (1 - hair) + 28 * hair + n));
+    data[p + 1] = Math.min(255, Math.round(bg[1]! * (1 - face) + skin[1]! * face * (1 - hair) + 22 * hair + n));
+    data[p + 2] = Math.min(255, Math.round(bg[2]! * (1 - face) + skin[2]! * face * (1 - hair) + 18 * hair + n));
     data[p + 3] = 255;
   }
   return encodePng({ width: w, height: h, data });
@@ -59,7 +70,7 @@ async function printPhoto(img: Img): Promise<Img> {
   return warped;
 }
 
-const N = 8;
+const N = 30;
 const ids = Array.from({ length: N }, (_, i) => (0x1000000000n + BigInt(i) * 0x111111111n).toString(16).padStart(20, "0").slice(0, 20));
 
 type Row = { name: string; ok: number; total: number };
@@ -76,17 +87,9 @@ for (let i = 0; i < N; i++) {
     watermarkId: ids[i]!,
   });
   posters.push({ id: ids[i]!, rgba: rendered.rgba, png: rendered.png });
-  const clean = await decodeImage(await photoBytes(i + 1));
-  void clean;
+  psnrSum += psnr(rendered.clean, rendered.rgba);
 }
-
-// PSNR against the pre-watermark poster: re-render without using embed by comparing decode of png vs a second unmarked render is hard.
-// Measure embed PSNR on the composed poster by embedding a copy.
-{
-  const base = unmarkedPosterLike(1);
-  const marked = embed(base, ids[0]!, { strength: DEFAULT_STRENGTH });
-  psnrSum = psnr(base, marked);
-}
+psnrSum /= N;
 
 async function score(name: string, fn: (p: { id: string; rgba: Img; png: Uint8Array }) => Promise<boolean>) {
   let ok = 0;
@@ -133,7 +136,7 @@ await score("print-photo-rectified", async (p) => {
 });
 
 let fp = 0;
-const FP_N = 200;
+const FP_N = 500;
 for (let i = 0; i < FP_N; i++) {
   const img = i % 2 === 0 ? unmarkedPhotoLike(1000 + i, W, H) : unmarkedPosterLike(2000 + i);
   const r = extract(img);

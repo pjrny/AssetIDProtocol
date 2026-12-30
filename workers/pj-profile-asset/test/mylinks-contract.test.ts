@@ -179,6 +179,20 @@ describe("MyLinks contract v2", () => {
     assert.equal(dl.status, 403);
   });
 
+  it("still mints when Odoo drops additional_identifiers status keys", async () => {
+    const { odoo, env } = setup();
+    odoo.dropStatusKeys = true;
+    await pollOdoo(env, odoo);
+    odoo.putPhoto(123, await photo(), "image/png", "2026-12-30 00:00:00");
+    await processPartnerPhoto(env, odoo, 123);
+    const row = await env.DB.prepare("SELECT state, asset_id FROM partners WHERE partner_id=?").bind(123).first<{ state: string; asset_id: string }>();
+    assert.equal(row?.state, "minted");
+    assert.ok(row?.asset_id);
+    const ids = odoo.partners.get(123)?.additional_identifiers as Record<string, unknown>;
+    assert.equal(ids.keep, "yes");
+    assert.equal(ids.state, undefined);
+  });
+
   it("treats SVG default avatars as no photo and does not backfill", async () => {
     const { odoo, env } = setup();
     const svg = new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'></svg>");

@@ -5,6 +5,8 @@ export class MockOdooClient implements OdooClient {
   partners = new Map<number, PartnerRecord>();
   posters = new Map<number, { png: Uint8Array; pdf: Uint8Array }>();
   nextId = 1;
+  /** When true, mimic Odoo 19.3 dropping unknown additional_identifiers keys. */
+  dropStatusKeys = false;
 
   seedPartner(id: number, name: string) {
     this.partners.set(id, { id, name, seo_name: null, additional_identifiers: { keep: "yes" } });
@@ -55,8 +57,15 @@ export class MockOdooClient implements OdooClient {
   async mergeStatus(partnerId: number, status: ProfileStatusJson): Promise<void> {
     const p = this.partners.get(partnerId);
     if (!p) return;
-    const current = p.additional_identifiers && typeof p.additional_identifiers === "object" ? p.additional_identifiers : {};
+    const current = p.additional_identifiers && typeof p.additional_identifiers === "object" ? { ...p.additional_identifiers } : {};
+    if (this.dropStatusKeys) {
+      p.additional_identifiers = current;
+      console.warn("odoo additional_identifiers dropped status keys", { partnerId, missing: Object.keys(status) });
+      return;
+    }
     p.additional_identifiers = { ...current, ...status };
+    const missing = (Object.keys(status) as (keyof ProfileStatusJson)[]).filter((key) => (p.additional_identifiers as Record<string, unknown>)[key] !== status[key]);
+    if (missing.length) console.warn("odoo additional_identifiers dropped status keys", { partnerId, missing });
   }
   async replacePosterAttachments(partnerId: number, png: Uint8Array, pdf: Uint8Array): Promise<void> {
     this.posters.set(partnerId, { png, pdf });

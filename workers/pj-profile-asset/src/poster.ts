@@ -51,7 +51,7 @@ export async function renderPoster(opts: {
   qrUrl: string;
   qrMode: QrMode;
   watermarkId: string;
-}): Promise<{ png: Uint8Array; rgba: RgbaImage }> {
+}): Promise<{ png: Uint8Array; rgba: RgbaImage; clean: RgbaImage }> {
   const photo = await decodeImage(opts.photoBytes);
   const img = coverResize(photo, POSTER_W, POSTER_H);
 
@@ -84,7 +84,8 @@ export async function renderPoster(opts: {
   const label = claimed ? "CONNECT" : "Claim this page";
   drawText(img.data, POSTER_W, POSTER_H, label, qrX + qrSize / 2, qrY + qrSize + 10, claimed ? 2 : 1, [12, 11, 10], "center");
 
+  const clean: RgbaImage = { width: img.width, height: img.height, data: new Uint8Array(img.data) };
   const marked = embed(img, opts.watermarkId, { strength: DEFAULT_STRENGTH });
   const png = await encodePng(marked);
-  return { png, rgba: marked };
+  return { png, rgba: marked, clean };
 }

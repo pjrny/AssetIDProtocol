@@ -29,6 +29,8 @@ Multipart fields:
 
 Idempotent on (`source`, `externalRef`, `photoVersion`). A retry returns the existing asset.
 
+Byte-identical photos from different partners are allowed. `sha256` stays the real file hash. Duplicate-image protection remains for every other source through a partial unique index. Public identify-by-hash ignores this source.
+
 Response `201` (new) or `200` (existing):
 
 ```json
@@ -43,7 +45,7 @@ Visual-feature extraction is skipped. No perceptual or face features are stored.
 | 401 | Missing or wrong secret |
 | 404 | Secret unset |
 | 429 | Failed-auth per-IP limit or global cap |
-| 409 | Identical bytes already registered under another asset |
+| 503 | D1 migrations 0004/0005 are not applied yet |
 
 ## Delete: POST /internal/patronjourney-profile/delete
 

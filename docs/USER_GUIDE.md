@@ -109,7 +109,7 @@ re-extracted) can be found this way.
 npm ci
 export CLOUDFLARE_ACCOUNT_ID=0adfeaaccd1d2cfa389d7bcd33b55ee4   # plus CLOUDFLARE_API_TOKEN with Workers, D1, R2 and Queues edit
 npm run typecheck
-npm run db:remote          # apply new migrations (additive)
+npm run db:remote          # apply new migrations before relying on profile routes; those routes return 503 until 0004 and 0005 are applied
 npx wrangler deploy
 curl https://assetidprotocol.message-0ad.workers.dev/api/health   # expect storage "r2"
 ```

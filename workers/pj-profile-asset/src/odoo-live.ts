@@ -68,13 +68,22 @@ export class LiveOdooClient implements OdooClient {
   }
 
   async mergeStatus(partnerId: number, status: ProfileStatusJson): Promise<void> {
-    const partner = await this.readPartner(partnerId);
-    const current = partner?.additional_identifiers && typeof partner.additional_identifiers === "object"
-      ? { ...partner.additional_identifiers } : {};
-    await this.call("res.partner", "write", {
-      ids: [partnerId],
-      vals: { additional_identifiers: { ...current, ...status } },
-    });
+    try {
+      const partner = await this.readPartner(partnerId);
+      const current = partner?.additional_identifiers && typeof partner.additional_identifiers === "object"
+        ? { ...partner.additional_identifiers } : {};
+      await this.call("res.partner", "write", {
+        ids: [partnerId],
+        vals: { additional_identifiers: { ...current, ...status } },
+      });
+      const after = await this.readPartner(partnerId);
+      const stored = after?.additional_identifiers && typeof after.additional_identifiers === "object"
+        ? after.additional_identifiers : {};
+      const missing = (Object.keys(status) as (keyof ProfileStatusJson)[]).filter((key) => stored[key] !== status[key]);
+      if (missing.length) console.warn("odoo additional_identifiers dropped status keys", { partnerId, missing });
+    } catch {
+      console.warn("odoo additional_identifiers status write failed", { partnerId });
+    }
   }
 
   async replacePosterAttachments(partnerId: number, png: Uint8Array, pdf: Uint8Array): Promise<void> {

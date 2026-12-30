@@ -95,6 +95,58 @@ describe("patronjourney profile asset routes", () => {
     assert.equal(bad.status, 401);
   });
 
+  it("lets two partners mint the same photo bytes", async () => {
+    const e = env();
+    const bytes = await pngBytes();
+    const mint = async (ref: string) => {
+      const form = new FormData();
+      form.set("file", new File([bytes], "p.png", { type: "image/png" }));
+      form.set("externalRef", ref);
+      form.set("photoVersion", "1");
+      return handler.fetch(new Request("https://example.test/internal/patronjourney-profile/register", {
+        method: "POST", headers: { "x-internal-secret": SECRET }, body: form,
+      }), e);
+    };
+    const a = await mint("a".repeat(64));
+    const b = await mint("b".repeat(64));
+    assert.equal(a.status, 201);
+    assert.equal(b.status, 201);
+    const aj = await a.json() as any;
+    const bj = await b.json() as any;
+    assert.notEqual(aj.assetId, bj.assetId);
+
+    const pub = new FormData();
+    pub.set("file", new File([bytes], "p.png", { type: "image/png" }));
+    pub.set("title", "same bytes");
+    const firstPublic = await handler.fetch(new Request("https://example.test/api/assets", { method: "POST", body: pub }), e);
+    assert.equal(firstPublic.status, 201);
+    const again = new FormData();
+    again.set("file", new File([bytes], "p.png", { type: "image/png" }));
+    const secondPublic = await handler.fetch(new Request("https://example.test/api/assets", { method: "POST", body: again }), e);
+    assert.equal(secondPublic.status, 409);
+  });
+
+  it("fails closed when the profile migrations are not applied", async () => {
+    const e = env();
+    e.DB = memoryD1(`
+      CREATE TABLE creators (id TEXT PRIMARY KEY, display_name TEXT NOT NULL, email TEXT, webhook_url TEXT, created_at TEXT NOT NULL);
+      CREATE TABLE assets (
+        id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, title TEXT NOT NULL, r2_key TEXT NOT NULL, mime_type TEXT NOT NULL,
+        sha256 TEXT NOT NULL UNIQUE, watermark_id TEXT NOT NULL UNIQUE, c2pa_status TEXT NOT NULL DEFAULT 'pending',
+        license_code TEXT NOT NULL DEFAULT 'ARR', license_url TEXT, max_downloads INTEGER, download_count INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'web', external_ref TEXT, external_meta TEXT
+      );
+      CREATE TABLE rate_limits (key TEXT PRIMARY KEY, window INTEGER NOT NULL, count INTEGER NOT NULL);
+      CREATE TABLE visual_features (asset_id TEXT PRIMARY KEY, feature_json TEXT NOT NULL, model_version TEXT NOT NULL, created_at TEXT NOT NULL);
+    `);
+    const res = await register(e, 1);
+    assert.equal(res.status, 503);
+    assert.equal(((await res.json()) as any).error, "migration required");
+    const health = await handler.fetch(new Request("https://example.test/api/health"), e);
+    assert.equal(health.status, 200);
+  });
+
   it("hard-deletes every version and is idempotent", async () => {
     const e = env();
     const a = await (await register(e, 1)).json() as any;

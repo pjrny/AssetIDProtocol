@@ -179,7 +179,7 @@ export async function register(request: Request, env: Env, afterRegister?: (asse
 
   const bytes = await file.arrayBuffer();
   const digest = await sha256Hex(bytes);
-  const existing = await env.DB.prepare("SELECT id FROM assets WHERE sha256=?").bind(digest).first<{ id: string }>();
+  const existing = await env.DB.prepare("SELECT id FROM assets WHERE sha256=? AND source != 'patronjourney-profile'").bind(digest).first<{ id: string }>();
   if (existing) return json({ error: "asset already registered", assetId: existing.id }, 409);
   const creatorId = id("cr");
   const assetId = id("ast");
@@ -231,7 +231,7 @@ async function identify(request: Request, env: Env) {
     const invalid = await validateImage(file, env);
     if (invalid) return json({ error: invalid }, 400);
     const digest = await sha256Hex(await file.arrayBuffer());
-    asset = await env.DB.prepare("SELECT id, creator_id FROM assets WHERE sha256=?").bind(digest).first();
+    asset = await env.DB.prepare("SELECT id, creator_id FROM assets WHERE sha256=? AND source != 'patronjourney-profile'").bind(digest).first();
     method = "sha256";
   } else return json({ error: "Provide file or watermarkId" }, 400);
   if (!asset) return json({ matched: false }, 404);

@@ -35,8 +35,20 @@ async function globalLimit(env: Env, bucket: string, limit: number): Promise<boo
   return (row?.count ?? 0) <= limit;
 }
 
+/** Fail closed until migrations 0004 and 0005 have added photo_version and scoped sha256 uniqueness. */
+async function profileSchemaReady(env: Env): Promise<boolean> {
+  try {
+    await env.DB.prepare("SELECT photo_version FROM assets LIMIT 1").first();
+    const idx = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_assets_sha256_scoped'").first();
+    return Boolean(idx);
+  } catch {
+    return false;
+  }
+}
+
 async function gate(request: Request, env: Env): Promise<Response | null> {
   if (!env.PJ_PROFILE_INTERNAL_SECRET) return json({ error: "not found" }, 404);
+  if (!(await profileSchemaReady(env))) return json({ error: "migration required" }, 503);
   const provided = request.headers.get("x-internal-secret") || "";
   if (!provided || !(await secretsMatch(provided, env.PJ_PROFILE_INTERNAL_SECRET))) {
     if (!(await rateLimit(request, env, "pj-profile-auth"))) return tooMany();
@@ -84,14 +96,8 @@ async function register(request: Request, env: Env): Promise<Response> {
   if (existing) return json({ assetId: existing.id, watermarkId: existing.watermark_id, existing: true }, 200);
 
   const digest = await sha256Hex(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-  const dup = await env.DB.prepare("SELECT id, source, external_ref, photo_version, watermark_id FROM assets WHERE sha256=?").bind(digest)
-    .first<{ id: string; source: string; external_ref: string | null; photo_version: number | null; watermark_id: string }>();
-  if (dup) {
-    if (dup.source === PJ_SOURCE && dup.external_ref === ref && dup.photo_version === photoVersion) {
-      return json({ assetId: dup.id, watermarkId: dup.watermark_id, existing: true }, 200);
-    }
-    return json({ error: "an identical image is already registered", code: "duplicate_image" }, 409);
-  }
+  // Byte-identical photos are allowed across partners. Idempotency stays on (source, externalRef, photoVersion).
+  // A public or Lingua Mortalis asset with the same bytes does not block this private mint.
 
   const assetId = id("ast");
   const watermarkId = crypto.randomUUID().replaceAll("-", "").slice(0, 20);
@@ -113,6 +119,7 @@ async function register(request: Request, env: Env): Promise<Response> {
     await deleteMaster(env, key);
     const winner = await findVersion(env, ref, photoVersion);
     if (winner) return json({ assetId: winner.id, watermarkId: winner.watermark_id, existing: true }, 200);
+    if (!(await profileSchemaReady(env))) return json({ error: "migration required" }, 503);
     throw e;
   }
   await event(env, assetId, "asset.registered", { source: PJ_SOURCE, photoVersion });
