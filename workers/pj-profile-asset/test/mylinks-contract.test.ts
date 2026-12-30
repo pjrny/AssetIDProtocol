@@ -177,6 +177,42 @@ describe("MyLinks contract v2", () => {
       body: JSON.stringify({ partnerId: 123, slug: "oscar-voigt", format: "png" }),
     });
     assert.equal(dl.status, 403);
+    const leftover = await env.POSTERS!.get("posters/123/connect-with-me.png");
+    assert.equal(leftover, null);
+    const posterRow = await env.DB.prepare("SELECT r2_key FROM posters WHERE partner_id=?").bind(123).first();
+    assert.equal(posterRow, null);
+  });
+
+  it("retries an incomplete opt-out instead of reporting a duplicate", async () => {
+    const { odoo, env, call } = setup();
+    await pollOdoo(env, odoo);
+    odoo.putPhoto(123, await photo(), "image/png", "2026-12-30 00:00:00");
+    await processPartnerPhoto(env, odoo, 123);
+    let failDelete = true;
+    const original = env.ASSET_ID.fetch.bind(env.ASSET_ID);
+    env.ASSET_ID = {
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(String(input), init);
+        if (new URL(req.url).pathname.endsWith("/delete") && failDelete) return new Response("no", { status: 429 });
+        return original(input, init);
+      },
+    } as Fetcher;
+    const first = await call("/internal/mylinks/events", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ eventId: "out-retry", type: "minting.opted_out", partnerId: 123, occurredAt: "2026-12-30T04:00:00Z", data: { deleteExisting: true } }),
+    });
+    assert.equal(first.status, 500);
+    const mid = await env.DB.prepare("SELECT asset_id, state FROM partners WHERE partner_id=?").bind(123).first<{ asset_id: string; state: string }>();
+    assert.ok(mid?.asset_id);
+    failDelete = false;
+    const second = await call("/internal/mylinks/events", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ eventId: "out-retry", type: "minting.opted_out", partnerId: 123, occurredAt: "2026-12-30T04:00:00Z", data: { deleteExisting: true } }),
+    });
+    assert.equal(second.status, 200);
+    assert.equal(((await second.json()) as any).duplicate, false);
+    const done = await (await call("/internal/mylinks/status?partnerId=123")).json() as any;
+    assert.equal(done.state, "opted_out");
   });
 
   it("still mints when Odoo drops additional_identifiers status keys", async () => {

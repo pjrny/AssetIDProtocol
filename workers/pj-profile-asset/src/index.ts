@@ -79,14 +79,18 @@ function statusPayload(id: number, p: PartnerRow | null) {
 async function putPoster(env: Env, partnerId: number, format: "png" | "pdf", bytes: Uint8Array, photoVersion: number | null) {
   const key = `posters/${partnerId}/connect-with-me.${format}`;
   if (env.POSTERS) await env.POSTERS.put(key, bytes, { httpMetadata: { contentType: format === "png" ? "image/png" : "application/pdf" } });
+  else memoryPosters.set(key, bytes);
   await env.DB.prepare("INSERT OR REPLACE INTO posters(partner_id, format, r2_key, photo_version) VALUES(?,?,?,?)")
     .bind(partnerId, format, key, photoVersion).run();
-  if (!env.POSTERS) {
-    await env.DB.prepare("INSERT OR REPLACE INTO rate_limits(key,window,count) VALUES(?,?,?)")
-      .bind(`blob:${key}`, 0, 0).run();
-    // Fallback: store small posters in D1 via a dedicated table-less path is not used; tests bind POSTERS or memory.
+}
+
+async function clearPosters(env: Env, partnerId: number) {
+  for (const format of ["png", "pdf"] as const) {
+    const key = `posters/${partnerId}/connect-with-me.${format}`;
+    memoryPosters.delete(key);
+    if (env.POSTERS) await env.POSTERS.delete(key);
   }
-  memoryPosters.set(key, bytes);
+  await env.DB.prepare("DELETE FROM posters WHERE partner_id=?").bind(partnerId).run();
 }
 
 async function getPosterBytes(env: Env, partnerId: number, format: "png" | "pdf"): Promise<Uint8Array | null> {
@@ -119,11 +123,12 @@ async function mintAsset(env: Env, partnerId: number, photoVersion: number, byte
 async function deleteAsset(env: Env, partnerId: number, photoVersion?: number) {
   if (!env.PJ_PROFILE_INTERNAL_SECRET || !env.PARTNER_REF_PEPPER) return;
   const externalRef = await partnerExternalRef(env.PARTNER_REF_PEPPER, partnerId);
-  await env.ASSET_ID.fetch("https://assetidprotocol.internal/internal/patronjourney-profile/delete", {
+  const res = await env.ASSET_ID.fetch("https://assetidprotocol.internal/internal/patronjourney-profile/delete", {
     method: "POST",
     headers: { "x-internal-secret": env.PJ_PROFILE_INTERNAL_SECRET, "content-type": "application/json" },
     body: JSON.stringify(photoVersion === undefined ? { externalRef } : { externalRef, photoVersion }),
   });
+  if (!res.ok) throw new Error(`asset delete ${res.status}`);
 }
 
 export async function renderAndStore(env: Env, odoo: OdooClient, partnerId: number, photoBytes: Uint8Array, photoVersion: number, watermarkId: string, assetId: string) {
@@ -154,12 +159,7 @@ export async function processPartnerPhoto(env: Env, odoo: OdooClient, partnerId:
     await odoo.deletePosterAttachments(partnerId);
     await odoo.writeAssetId(partnerId, null);
     await odoo.mergeStatus(partnerId, { state: "none", photoVersion: null, qrTarget: resolveQr({ slug: row?.slug ?? null, reservedSlug: row?.reserved_slug ?? null }).qrTarget, optedOut: false });
-    memoryPosters.delete(`posters/${partnerId}/connect-with-me.png`);
-    memoryPosters.delete(`posters/${partnerId}/connect-with-me.pdf`);
-    if (env.POSTERS) {
-      await env.POSTERS.delete(`posters/${partnerId}/connect-with-me.png`);
-      await env.POSTERS.delete(`posters/${partnerId}/connect-with-me.pdf`);
-    }
+    await clearPosters(env, partnerId);
     await upsertPartner(env, partnerId, { state: "none", poster_ready: 0, asset_id: null, watermark_id: null, photo_version: null, error: null });
     return;
   }
@@ -195,7 +195,11 @@ export async function pollOdoo(env: Env, odoo: OdooClient) {
   for (const att of changed) {
     if (seen.has(att.res_id)) continue;
     seen.add(att.res_id);
-    await processPartnerPhoto(env, odoo, att.res_id);
+    try {
+      await processPartnerPhoto(env, odoo, att.res_id);
+    } catch {
+      await upsertPartner(env, att.res_id, { state: "failed", error: "mint_failed" });
+    }
     await env.DB.prepare("INSERT OR REPLACE INTO cursors(key, write_date, attachment_id) VALUES('poll', ?, ?)")
       .bind(att.write_date, att.id).run();
   }
@@ -204,7 +208,16 @@ export async function pollOdoo(env: Env, odoo: OdooClient) {
   for (const t of tracked.results) {
     if (seen.has(t.partner_id)) continue;
     const att = await odoo.currentProfileAttachment(t.partner_id);
-    if (!att || isSvgAttachment(att)) await processPartnerPhoto(env, odoo, t.partner_id);
+    if (!att || isSvgAttachment(att)) {
+      try { await processPartnerPhoto(env, odoo, t.partner_id); }
+      catch { await upsertPartner(env, t.partner_id, { state: "failed", error: "delete_failed" }); }
+    }
+  }
+  const failed = await env.DB.prepare("SELECT partner_id FROM partners WHERE state='failed' AND opted_in=1").all<{ partner_id: number }>();
+  for (const t of failed.results) {
+    if (seen.has(t.partner_id)) continue;
+    try { await processPartnerPhoto(env, odoo, t.partner_id); }
+    catch { /* keep failed; next cron retries */ }
   }
   return { launched: false, processed: seen.size };
 }
@@ -294,9 +307,9 @@ async function handle(request: Request, env: Env, odoo: OdooClient): Promise<Res
     }
     const id = body.partnerId as number;
     const data = body.data as Record<string, unknown>;
-    const dup = await env.DB.prepare("SELECT 1 AS x FROM events WHERE event_id=?").bind(body.eventId).first();
+    const prior = await env.DB.prepare("SELECT completed FROM events WHERE event_id=?").bind(body.eventId).first<{ completed: number }>();
     const p0 = await getPartner(env, id);
-    if (dup) return json({ ok: true, duplicate: true, state: p0?.state ?? "none" });
+    if (prior?.completed) return json({ ok: true, duplicate: true, state: p0?.state ?? "none" });
     if ((body.type === "page.claimed" || body.type === "page.primary_changed" || body.type === "page.deleted" || body.type === "page.reserved") && typeof data.slug !== "string") {
       return err("invalid_event", "data.slug required", 400);
     }
@@ -306,15 +319,18 @@ async function handle(request: Request, env: Env, odoo: OdooClient): Promise<Res
     if (body.type === "minting.opted_out" && typeof data.deleteExisting !== "boolean") {
       return err("invalid_event", "deleteExisting required", 400);
     }
-    if (p0?.last_event_at && String(body.occurredAt) < p0.last_event_at) {
-      await env.DB.prepare("INSERT INTO events(event_id, partner_id, type, occurred_at, body_json, created_at) VALUES(?,?,?,?,?,?)")
+    if (!prior && p0?.last_event_at && String(body.occurredAt) < p0.last_event_at) {
+      await env.DB.prepare("INSERT INTO events(event_id, partner_id, type, occurred_at, body_json, created_at, completed) VALUES(?,?,?,?,?,?,1)")
         .bind(body.eventId, id, body.type, body.occurredAt, JSON.stringify(body), now()).run();
       return json({ ok: true, duplicate: false, ignored: true, state: p0.state });
     }
-    await env.DB.prepare("INSERT INTO events(event_id, partner_id, type, occurred_at, body_json, created_at) VALUES(?,?,?,?,?,?)")
-      .bind(body.eventId, id, body.type, body.occurredAt, JSON.stringify(body), now()).run();
+    if (!prior) {
+      await env.DB.prepare("INSERT INTO events(event_id, partner_id, type, occurred_at, body_json, created_at, completed) VALUES(?,?,?,?,?,?,0)")
+        .bind(body.eventId, id, body.type, body.occurredAt, JSON.stringify(body), now()).run();
+    }
 
     let p = p0 ?? await upsertPartner(env, id, {});
+    try {
     switch (body.type) {
       case "page.reserved":
         p = await upsertPartner(env, id, { reserved_slug: data.slug as string, last_event_at: body.occurredAt as string });
@@ -349,12 +365,17 @@ async function handle(request: Request, env: Env, odoo: OdooClient): Promise<Res
         await odoo.deletePosterAttachments(id);
         await odoo.writeAssetId(id, null);
         await odoo.mergeStatus(id, { state: "opted_out", photoVersion: null, qrTarget: "directory", optedOut: true });
+        await clearPosters(env, id);
         p = await upsertPartner(env, id, { opted_in: 0, state: "opted_out", poster_ready: 0, asset_id: null, watermark_id: null, photo_version: null, last_event_at: body.occurredAt as string });
         break;
       default:
         return err("invalid_event", "Unknown type", 400);
     }
+    await env.DB.prepare("UPDATE events SET completed=1 WHERE event_id=?").bind(body.eventId).run();
     return json({ ok: true, duplicate: false, state: p?.state ?? "none" });
+    } catch {
+      return err("event_failed", "Event processing failed; retry the same eventId", 500);
+    }
   }
 
   return err("not_found", "Unknown route", 404);
