@@ -89,7 +89,7 @@ export const backfillVisualRoute: ExtraRoute = async (request, env, url) => {
   if (!env.ADMIN_TOKEN || !(await timingSafeEq(auth, `Bearer ${env.ADMIN_TOKEN}`))) return json({ error: "unauthorized" }, 401);
   if (!recognizerConfigured(env)) return json({ error: "recognizer not configured" }, 503);
   const rows = await env.DB.prepare(`SELECT a.id, a.r2_key, a.mime_type FROM assets a LEFT JOIN visual_features v ON v.asset_id = a.id
-    WHERE v.asset_id IS NULL AND a.mime_type IN ('image/jpeg','image/png') LIMIT 25`).all<{ id: string; r2_key: string; mime_type: string }>();
+    WHERE v.asset_id IS NULL AND a.mime_type IN ('image/jpeg','image/png') AND a.source != 'patronjourney-profile' LIMIT 25`).all<{ id: string; r2_key: string; mime_type: string }>();
   const results: Record<string, string> = {};
   for (const a of rows.results) {
     const m = await getMaster(env, a.r2_key);

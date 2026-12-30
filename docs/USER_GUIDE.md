@@ -120,6 +120,7 @@ Local development: `npm run db:local && npx wrangler dev`. With the pinned wrang
 Set secrets by piping, so they are never echoed or committed:
 ```bash
 openssl rand -hex 32 | npx wrangler secret put NOTIFICATION_WEBHOOK_SECRET
+npx wrangler secret put PJ_PROFILE_INTERNAL_SECRET
 # Phase 2: the SAME value goes on both Workers
 openssl rand -hex 32 > /tmp/s && \
   npx wrangler secret put RECOGNIZER_SECRET < /tmp/s && \

@@ -35,6 +35,8 @@
     "RATE_LIMIT_PER_MINUTE": "20",
     // Lingua Mortalis internal register route: global cap per minute (the secret LM_INTERNAL_SECRET is a Worker secret).
     "LM_INTERNAL_PER_MINUTE": "300",
+    // PatronJourney profile internal routes: global cap per minute (secret PJ_PROFILE_INTERNAL_SECRET).
+    "PJ_PROFILE_INTERNAL_PER_MINUTE": "300",
     // Phase 2: secret RECOGNIZER_SECRET must match the recognizer Worker's secret.
     "RECOGNIZER_URL": "https://assetidprotocolrecognizer.message-0ad.workers.dev"
   }
