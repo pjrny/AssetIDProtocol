@@ -1,7 +1,9 @@
 -- Allow byte-identical PatronJourney profile photos for different partners.
 -- Other sources keep duplicate-image protection via a partial unique index.
 -- SQLite cannot drop a column UNIQUE constraint in place, so the table is rebuilt.
-PRAGMA foreign_keys = OFF;
+-- D1 runs each migration inside a transaction, so PRAGMA foreign_keys = OFF has no effect.
+-- Defer foreign key checks instead, and re-enable them before the transaction commits.
+PRAGMA defer_foreign_keys = on;
 
 CREATE TABLE assets_new (
   id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, title TEXT NOT NULL,
@@ -39,4 +41,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_pj_profile_ref_ver
   ON assets(source, external_ref, photo_version)
   WHERE source = 'patronjourney-profile' AND external_ref IS NOT NULL;
 
-PRAGMA foreign_keys = ON;
+PRAGMA defer_foreign_keys = off;
