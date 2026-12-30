@@ -8,10 +8,15 @@
     "deploy": "wrangler deploy",
     "db:local": "wrangler d1 migrations apply asset-registry --local",
     "db:remote": "wrangler d1 migrations apply asset-registry --remote",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p workers/pj-profile-asset/tsconfig.json",
+    "test": "tsx --test test/*.test.ts workers/pj-profile-asset/test/*.test.ts",
+    "test:watermark": "tsx scripts/watermark-harness.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "4.20260702.1",
+    "@types/jpeg-js": "^0.3.0",
+    "@types/qrcode-generator": "^0.0.16",
+    "tsx": "^4.23.18",
     "typescript": "5.9.3",
     "wrangler": "4.86.0"
   },
@@ -21,5 +26,9 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "jpeg-js": "^0.4.4",
+    "qrcode-generator": "^2.0.4"
   }
 }

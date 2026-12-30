@@ -119,7 +119,7 @@ async function internalRegister(request: Request, env: Env): Promise<Response> {
 
   const bytes = await file.arrayBuffer();
   const digest = await sha256Hex(bytes);
-  const dup = await env.DB.prepare("SELECT id FROM assets WHERE sha256=?").bind(digest).first();
+  const dup = await env.DB.prepare("SELECT id FROM assets WHERE sha256=? AND source != 'patronjourney-profile'").bind(digest).first();
   if (dup) return json({ error: "an identical image is already registered under another reference", code: "duplicate_image" }, 409);
 
   const assetId = id("ast");

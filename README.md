@@ -11,6 +11,8 @@ serve license-gated downloads, identify copies, and notify creators via signed w
 
 Creator and operator guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
 
+PatronJourney profile posters are minted by the sibling Worker in [`workers/pj-profile-asset/`](workers/pj-profile-asset/). Contract: [docs/MYLINKS_PROFILE_ASSET_CONTRACT.md](docs/MYLINKS_PROFILE_ASSET_CONTRACT.md).
+
 ## API
 | Method | Path | Notes |
 |---|---|---|
@@ -21,6 +23,8 @@ Creator and operator guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
 | GET | `/verify/:id` | public passport page |
 | GET | `/lm/:fingerprint` (also `.json`, `/api/lm/:fingerprint`) | Lingua Mortalis key-image lookup; redirects to the passport page |
 | POST | `/internal/lingua-mortalis/register` | private (shared secret, called over a service binding); see [docs/LINGUA_MORTALIS_CONTRACT.md](docs/LINGUA_MORTALIS_CONTRACT.md) |
+| POST | `/internal/patronjourney-profile/register` | private profile-photo mint; see [docs/PATRONJOURNEY_PROFILE_CONTRACT.md](docs/PATRONJOURNEY_PROFILE_CONTRACT.md) |
+| POST | `/internal/patronjourney-profile/delete` | private hard delete of a profile photo asset |
 | GET | `/api/health` | storage mode and upload limit |
 
 ## Security notes

@@ -5,12 +5,13 @@ CREATE TABLE IF NOT EXISTS creators (
 );
 CREATE TABLE IF NOT EXISTS assets (
   id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, title TEXT NOT NULL,
-  r2_key TEXT NOT NULL, mime_type TEXT NOT NULL, sha256 TEXT NOT NULL UNIQUE,
+  r2_key TEXT NOT NULL, mime_type TEXT NOT NULL, sha256 TEXT NOT NULL,
   watermark_id TEXT NOT NULL UNIQUE, c2pa_status TEXT NOT NULL DEFAULT 'pending',
   license_code TEXT NOT NULL DEFAULT 'ARR', license_url TEXT,
   max_downloads INTEGER, download_count INTEGER NOT NULL DEFAULT 0,
   expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'web', external_ref TEXT, external_meta TEXT,
+  photo_version INTEGER,
   FOREIGN KEY(creator_id) REFERENCES creators(id)
 );
 CREATE TABLE IF NOT EXISTS licenses (
@@ -51,4 +52,11 @@ CREATE TABLE IF NOT EXISTS visual_features (
   FOREIGN KEY(asset_id) REFERENCES assets(id)
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_source_ref ON assets(source, external_ref) WHERE external_ref IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_sha256_scoped
+  ON assets(sha256) WHERE source != 'patronjourney-profile';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_source_ref
+  ON assets(source, external_ref)
+  WHERE external_ref IS NOT NULL AND source != 'patronjourney-profile';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_pj_profile_ref_ver
+  ON assets(source, external_ref, photo_version)
+  WHERE source = 'patronjourney-profile' AND external_ref IS NOT NULL;

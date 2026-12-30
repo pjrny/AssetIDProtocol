@@ -20,6 +20,10 @@ export interface Env {
   LM_INTERNAL_SECRET?: string;
   /** Global cap (requests per minute) for the internal Lingua Mortalis route. Default 300. */
   LM_INTERNAL_PER_MINUTE?: string;
+  /** Shared secret for PatronJourney profile register/delete (unset = routes return 404). */
+  PJ_PROFILE_INTERNAL_SECRET?: string;
+  /** Global cap (requests per minute) for the PatronJourney profile internal routes. Default 300. */
+  PJ_PROFILE_INTERNAL_PER_MINUTE?: string;
 }
 
 export type NotifyMessage = { creatorId: string; eventType: string; assetId: string; payload: unknown };
@@ -127,6 +131,10 @@ export async function putMaster(env: Env, key: string, bytes: ArrayBuffer, type:
       .bind(key, type, bytes, now()).run();
   }
 }
+export async function deleteMaster(env: Env, key: string) {
+  if (env.ASSET_FILES) await env.ASSET_FILES.delete(key).catch(() => {});
+  await env.DB.prepare("DELETE FROM asset_blobs WHERE key=?").bind(key).run();
+}
 export async function getMaster(env: Env, key: string): Promise<{ body: BodyInit; type: string; etag?: string } | null> {
   if (env.ASSET_FILES) {
     const obj = await env.ASSET_FILES.get(key);
@@ -171,7 +179,7 @@ export async function register(request: Request, env: Env, afterRegister?: (asse
 
   const bytes = await file.arrayBuffer();
   const digest = await sha256Hex(bytes);
-  const existing = await env.DB.prepare("SELECT id FROM assets WHERE sha256=?").bind(digest).first<{ id: string }>();
+  const existing = await env.DB.prepare("SELECT id FROM assets WHERE sha256=? AND source != 'patronjourney-profile'").bind(digest).first<{ id: string }>();
   if (existing) return json({ error: "asset already registered", assetId: existing.id }, 409);
   const creatorId = id("cr");
   const assetId = id("ast");
@@ -223,7 +231,7 @@ async function identify(request: Request, env: Env) {
     const invalid = await validateImage(file, env);
     if (invalid) return json({ error: invalid }, 400);
     const digest = await sha256Hex(await file.arrayBuffer());
-    asset = await env.DB.prepare("SELECT id, creator_id FROM assets WHERE sha256=?").bind(digest).first();
+    asset = await env.DB.prepare("SELECT id, creator_id FROM assets WHERE sha256=? AND source != 'patronjourney-profile'").bind(digest).first();
     method = "sha256";
   } else return json({ error: "Provide file or watermarkId" }, 400);
   if (!asset) return json({ matched: false }, 404);
@@ -231,6 +239,7 @@ async function identify(request: Request, env: Env) {
   return json({ matched: true, assetId: asset.id, method, confidence: 1, verificationUrl: `${env.PUBLIC_BASE_URL}/verify/${asset.id}` });
 }
 
+const PJ_SOURCE = "patronjourney-profile";
 async function publicAsset(env: Env, assetId: string) {
   return env.DB.prepare(`SELECT ${PUBLIC_FIELDS} FROM assets a JOIN creators c ON c.id=a.creator_id WHERE a.id=?`).bind(assetId).first<any>();
 }
@@ -239,13 +248,20 @@ export const isExpired = (a: { expires_at?: string | null }) => !!a.expires_at &
 async function assetInfo(assetId: string, env: Env) {
   const row = await publicAsset(env, assetId);
   if (!row) return json({ error: "not found" }, 404);
+  if (row.source === PJ_SOURCE) {
+    return json({
+      id: row.id, source: PJ_SOURCE, status: isExpired(row) ? "expired" : row.status,
+      created_at: row.created_at, effective_status: isExpired(row) ? "expired" : row.status,
+    });
+  }
   return json({ ...row, effective_status: isExpired(row) ? "expired" : row.status });
 }
 
 async function download(assetId: string, request: Request, env: Env) {
   if (!(await rateLimit(request, env, "download"))) return tooMany();
-  const a = await env.DB.prepare("SELECT id, r2_key, status, expires_at, max_downloads, download_count FROM assets WHERE id=?").bind(assetId).first<any>();
+  const a = await env.DB.prepare("SELECT id, r2_key, status, expires_at, max_downloads, download_count, source FROM assets WHERE id=?").bind(assetId).first<any>();
   if (!a) return json({ error: "not found" }, 404);
+  if (a.source === PJ_SOURCE) return json({ error: "not found" }, 404);
   if (a.status !== "active" || isExpired(a)) return json({ error: "license inactive or expired" }, 403);
   if (a.max_downloads !== null && a.download_count >= a.max_downloads) return json({ error: "download limit reached" }, 403);
   // Fetch the object first so a missing file never consumes a download.
@@ -268,6 +284,11 @@ async function verificationPage(assetId: string, env: Env) {
   const a = await publicAsset(env, assetId);
   if (!a) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain" } });
   const expired = isExpired(a);
+  if (a.source === PJ_SOURCE) {
+    const safe = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Asset verification</title><style>body{font:16px system-ui;max-width:720px;margin:40px auto;padding:20px;color:#172033}dt{font-weight:700;margin-top:12px}</style><h1>Digital Asset Passport</h1><dl><dt>Asset</dt><dd><code>${safe(a.id)}</code></dd><dt>Status</dt><dd>${safe(expired ? "expired" : a.status)}</dd><dt>Registered</dt><dd>${safe(a.created_at)}</dd></dl></html>`,
+      { headers: { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
+  }
   const safe = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Asset verification</title><style>body{font:16px system-ui;max-width:720px;margin:40px auto;padding:20px;color:#172033}dt{font-weight:700;margin-top:12px}.ok{color:#08783e}.bad{color:#b42318}code{overflow-wrap:anywhere}</style><h1>Digital Asset Passport</h1><p class="${expired ? "bad" : "ok"}"><b>${expired ? "Expired" : "Active"}</b></p><dl><dt>Asset</dt><dd><code>${safe(a.id)}</code></dd><dt>Title</dt><dd>${safe(a.title)}</dd><dt>Creator</dt><dd>${safe(a.creator_name)}</dd><dt>License</dt><dd>${safe(a.license_code)}</dd><dt>C2PA status</dt><dd>${safe(a.c2pa_status)}</dd><dt>Downloads</dt><dd>${safe(a.download_count)} / ${safe(a.max_downloads ?? "unlimited")}</dd><dt>Expires</dt><dd>${safe(a.expires_at ?? "no expiry")}</dd>${a.source && a.source !== "web" ? `<dt>Registered via</dt><dd>${safe(a.source)}</dd>` : ""}</dl>${a.max_downloads === 0 ? "<p>Downloads are disabled for this asset.</p>" : `<p><a href="/api/assets/${encodeURIComponent(a.id)}/download">Download licensed copy</a></p>`}</html>`,
     { headers: { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });

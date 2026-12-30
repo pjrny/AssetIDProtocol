@@ -97,7 +97,7 @@ that corpus rather than lowering it based on one image.
 - Replace the `LIMIT 200` candidate transfer with a two-stage retrieval system. Use compact image
   embeddings in Vectorize to shortlist candidates, then run ORB/geometric verification on the shortlist.
 - Generate multiple reference variants per asset: full image, four quadrants, central crop, and thumbnail.
-- Add QR and robust forensic-watermark decoding before visual matching.
+- Add QR and robust forensic-watermark decoding before visual matching. The PatronJourney poster codec lives in `src/shared/watermark/` and is measured by `npm run test:watermark`.
 - Add file-size/pixel limits, MIME validation, rate limits, authentication, audit retention, and privacy controls.
 - Do not report location more precisely than necessary; disclose camera upload and sighting retention.
 

@@ -109,7 +109,7 @@ re-extracted) can be found this way.
 npm ci
 export CLOUDFLARE_ACCOUNT_ID=0adfeaaccd1d2cfa389d7bcd33b55ee4   # plus CLOUDFLARE_API_TOKEN with Workers, D1, R2 and Queues edit
 npm run typecheck
-npm run db:remote          # apply new migrations (additive)
+npm run db:remote          # apply new migrations before relying on profile routes; those routes return 503 until 0004 and 0005 are applied
 npx wrangler deploy
 curl https://assetidprotocol.message-0ad.workers.dev/api/health   # expect storage "r2"
 ```
@@ -120,6 +120,7 @@ Local development: `npm run db:local && npx wrangler dev`. With the pinned wrang
 Set secrets by piping, so they are never echoed or committed:
 ```bash
 openssl rand -hex 32 | npx wrangler secret put NOTIFICATION_WEBHOOK_SECRET
+npx wrangler secret put PJ_PROFILE_INTERNAL_SECRET
 # Phase 2: the SAME value goes on both Workers
 openssl rand -hex 32 > /tmp/s && \
   npx wrangler secret put RECOGNIZER_SECRET < /tmp/s && \
