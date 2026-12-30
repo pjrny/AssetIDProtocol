@@ -15,7 +15,7 @@
     {
       "binding": "DB",
       "database_name": "pj-profile-asset-db",
-      "database_id": "00000000-0000-0000-0000-000000000001",
+      "database_id": "a3ca062e-610b-4345-921c-b5b614045534",
       "migrations_dir": "migrations"
     }
   ],
