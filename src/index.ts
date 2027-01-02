@@ -24,6 +24,16 @@ export interface Env {
   PJ_PROFILE_INTERNAL_SECRET?: string;
   /** Global cap (requests per minute) for the PatronJourney profile internal routes. Default 300. */
   PJ_PROFILE_INTERNAL_PER_MINUTE?: string;
+  /** Shared secret for /internal/likeness/* (unset = routes return 404). */
+  LIKENESS_INTERNAL_SECRET?: string;
+  /** 32-byte master key (base64 or 64 hex) that wraps per-asset data keys. */
+  LIKENESS_MASTER_KEY?: string;
+  /** Global cap (requests per minute) for the likeness internal routes. Default 300. */
+  LIKENESS_INTERNAL_PER_MINUTE?: string;
+  /** Cosine threshold for POST /internal/likeness/match. Default 0.45. */
+  LIKENESS_MATCH_THRESHOLD?: string;
+  /** Optional Vectorize index (512-d, cosine) for protection.scan centroids. Unset = skip. */
+  LIKENESS_VECTORS?: Vectorize;
 }
 
 export type NotifyMessage = { creatorId: string; eventType: string; assetId: string; payload: unknown };

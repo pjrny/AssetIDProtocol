@@ -28,6 +28,12 @@
     "producers": [{ "binding": "NOTIFICATIONS", "queue": "asset-notifications" }],
     "consumers": [{ "queue": "asset-notifications", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 5 }]
   },
+  // Optional until the index exists. Create it before deploy:
+  // npx wrangler vectorize create likeness-centroids --dimensions=512 --metric=cosine
+  "vectorize": [
+    { "binding": "LIKENESS_VECTORS", "index_name": "likeness-centroids" }
+  ],
+  "triggers": { "crons": ["0 4 * * *"] },
   "vars": {
     "PUBLIC_BASE_URL": "https://assetidprotocol.message-0ad.workers.dev",
     "NOTIFICATION_MODE": "webhook",
@@ -37,6 +43,9 @@
     "LM_INTERNAL_PER_MINUTE": "300",
     // PatronJourney profile internal routes: global cap per minute (secret PJ_PROFILE_INTERNAL_SECRET).
     "PJ_PROFILE_INTERNAL_PER_MINUTE": "300",
+    // Likeness internal routes: global cap per minute (secrets LIKENESS_INTERNAL_SECRET, LIKENESS_MASTER_KEY).
+    "LIKENESS_INTERNAL_PER_MINUTE": "300",
+    "LIKENESS_MATCH_THRESHOLD": "0.45",
     // Phase 2: secret RECOGNIZER_SECRET must match the recognizer Worker's secret.
     "RECOGNIZER_URL": "https://assetidprotocolrecognizer.message-0ad.workers.dev"
   }

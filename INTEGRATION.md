@@ -105,3 +105,79 @@ that corpus rather than lowering it based on one image.
 
 - The main Worker reaches the recognizer through the `RECOGNIZER` **service binding** (`wrangler.jsonc` → `services`). A plain `fetch` to another `*.workers.dev` URL on the same account is blocked by Cloudflare, so `RECOGNIZER_URL` is only a fallback.
 - `POST /api/admin/backfill-visual` with `Authorization: Bearer <ADMIN_TOKEN>` extracts visual features for JPEG/PNG assets that have none (up to 25 per call; non-destructive). Unset `ADMIN_TOKEN` (`wrangler secret delete ADMIN_TOKEN`) to disable it.
+
+## Likeness private source (contract v0)
+
+Private, secret-gated routes for the Likeness Avatar caller. A capture becomes one opaque Asset ID. Stored rows, R2 metadata, Vectorize records, logs, and JSON responses treat it as an ordinary asset: no type, title, metadata, or URL describes the capture. Public `GET /api/assets/:id`, `/download`, and `/verify/:id` return 404 because these records never enter the public `assets` table.
+
+| Item | Value |
+|---|---|
+| Worker | `assetidprotocol` |
+| D1 | `asset-registry` |
+| R2 | `asset-passport-files` |
+| Auth header | `x-internal-secret: <LIKENESS_INTERNAL_SECRET>` |
+| `externalRef` | 64 lowercase hex chars (HMAC of the hub user id, computed by the caller; never sent raw) |
+| Model | `insightface-buffalo_l`, dim 512, templates as base64 float32 little-endian |
+| Match threshold | `LIKENESS_MATCH_THRESHOLD`, default **0.45** cosine similarity against the user's own centroid |
+
+Unset `LIKENESS_INTERNAL_SECRET` makes every likeness route return 404. Wrong or missing header returns 401. Until `migrations/0006_likeness.sql` is applied, routes return 503 `{"error":"migration required"}`.
+
+### Secrets and Vectorize (create before deploy)
+
+```bash
+npx wrangler secret put LIKENESS_INTERNAL_SECRET
+npx wrangler secret put LIKENESS_MASTER_KEY   # 32-byte key, base64 or 64 hex chars
+npx wrangler vectorize create likeness-centroids --dimensions=512 --metric=cosine
+```
+
+`LIKENESS_MASTER_KEY` wraps a per-asset AES-GCM data key. Templates, the centroid, and reference images are sealed with that data key and stored in R2 under opaque keys (`p/<assetId>/t`, `p/<assetId>/r/<refId>`). The D1 asset row holds only id, externalRef, version, consent JSON, retainUntil, and timestamps.
+
+Wrangler binding: `LIKENESS_VECTORS` → index `likeness-centroids` (512 dims, cosine). Centroids are upserted keyed by assetId with no metadata, and only when `consent.scopes` includes `protection.scan`. If the binding is absent, enroll still succeeds and the response includes `"vectorize":"absent"`.
+
+### Deploy order
+
+1. Create the Vectorize index `likeness-centroids`.
+2. Put Worker secrets `LIKENESS_INTERNAL_SECRET` and `LIKENESS_MASTER_KEY`.
+3. Apply D1 migration `0006_likeness.sql` (`npm run db:remote`). Safe to run before the new Worker is live.
+4. Deploy the Worker (merge to `main` auto-deploys via Workers Builds). Do not merge until the index, secrets, and migration are in place.
+
+### POST /internal/likeness/enroll
+
+JSON `{ externalRef, model, dim, templates, consent:{version, acceptedAt, scopes}, captureMeta:{frames, poses}, retainUntil? }`.
+
+- At least 20 templates. Bad `dim` or count → 422.
+- Templates are L2-normalized; a centroid is computed and stored with them.
+- Default `retainUntil` is one year from enroll.
+- First enroll → 201 `{ assetId, version: 1, existing: false, vectorize }`.
+- Same `externalRef` replaces templates → 200 `{ assetId, version: n+1, existing: true, vectorize }`.
+
+Consent is recorded on the D1 row. Templates and the centroid are kept for the life of the asset.
+
+### Licenses
+
+The public `licenses` table is tied to downloadable assets, so this source uses `likeness_licenses`.
+
+- `POST /internal/likeness/license/check` `{ externalRef, scope }` → 200 `{ allowed, licenseId?, expiresAt? }`
+- `POST /internal/likeness/license/grant` `{ externalRef, scope, grantee, expiresAt? }` → 201 `{ licenseId }`
+- `POST /internal/likeness/license/revoke` `{ externalRef, licenseId }` or `{ externalRef, scope }`
+
+When no active `avatar.*` grant remains, revoke deletes stored reference images.
+
+### Reference images
+
+Kept only while an `avatar.*` grant is active.
+
+- `POST /internal/likeness/references` multipart: `externalRef`, up to 5 PNG/JPEG `file` parts, matching `pose` labels `front` / `left` / `right`. Requires an active `avatar.*` grant, else 403. Replaces any previous set. Encrypted with the per-asset key.
+- `GET /internal/likeness/references?externalRef&scope` returns `{ images: [{ pose, mime, data }] }` (`data` is base64) only while license check for that scope is allowed.
+
+### POST /internal/likeness/delete
+
+`{ externalRef }` → 200 `{ deleted: true, assetId | null }`. Idempotent hard delete of D1 rows, R2 template and reference blobs, the Vectorize entry, and licenses.
+
+### POST /internal/likeness/match
+
+`{ externalRef, probe:[base64 templates] }` → `{ match, score, threshold }`. Probe templates are L2-normalized and averaged; cosine similarity is compared with the stored centroid. Default threshold **0.45** for buffalo_l (`LIKENESS_MATCH_THRESHOLD`).
+
+### Retention
+
+Assets past `retainUntil` are destroyed by the daily cron (`0 4 * * *`) and lazily on later likeness requests (up to 10 per request).
