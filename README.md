@@ -25,6 +25,13 @@ PatronJourney profile posters are minted by the sibling Worker in [`workers/pj-p
 | POST | `/internal/lingua-mortalis/register` | private (shared secret, called over a service binding); see [docs/LINGUA_MORTALIS_CONTRACT.md](docs/LINGUA_MORTALIS_CONTRACT.md) |
 | POST | `/internal/patronjourney-profile/register` | private profile-photo mint; see [docs/PATRONJOURNEY_PROFILE_CONTRACT.md](docs/PATRONJOURNEY_PROFILE_CONTRACT.md) |
 | POST | `/internal/patronjourney-profile/delete` | private hard delete of a profile photo asset |
+| POST | `/internal/likeness/enroll` | private likeness enroll/replace; see [INTEGRATION.md](INTEGRATION.md) |
+| POST | `/internal/likeness/license/check` | private grant check |
+| POST | `/internal/likeness/license/grant` | private grant |
+| POST | `/internal/likeness/license/revoke` | private revoke; drops reference images when no `avatar.*` grant remains |
+| POST/GET | `/internal/likeness/references` | private encrypted reference images |
+| POST | `/internal/likeness/delete` | private hard delete |
+| POST | `/internal/likeness/match` | private centroid match (threshold default 0.45) |
 | GET | `/api/health` | storage mode and upload limit |
 
 ## Security notes
